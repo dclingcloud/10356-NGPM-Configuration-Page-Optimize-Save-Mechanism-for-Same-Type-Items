@@ -1,0 +1,6 @@
+{
+  "name": "NGPM 探针配置管理系统",
+  "description": "NGPM 网络性能管理探针配置系统，支持基础配置、高级配置与优化配置的跨标签页联动修改检测与保存提示。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
