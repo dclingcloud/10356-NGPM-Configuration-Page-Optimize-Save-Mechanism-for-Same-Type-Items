@@ -147,12 +147,6 @@ export default function App() {
         };
       })
     );
-    setIsModalOpen(false);
-    setSaveToast({
-      probeName: newConfig.basic.probeName,
-      changeCount: changes.length,
-      details: changes,
-    });
   };
 
   const filteredProbes = probes.filter(

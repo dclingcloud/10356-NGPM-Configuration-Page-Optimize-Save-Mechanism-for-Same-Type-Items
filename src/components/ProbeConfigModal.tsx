@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   X,
   HelpCircle,
@@ -69,47 +69,42 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
     cloneConfig(initialConfig)
   );
 
-  // Track which tabs the user has visited/switched away from after modifying them
-  const [switchedFromModifiedTabs, setSwitchedFromModifiedTabs] = useState<
-    Record<TabKey, boolean>
-  >({
-    basic: false,
-    advanced: false,
-    optimization: false,
-  });
-
-  // Track toast notice when switching tabs if the previous tab had modified fields
-  const [switchNotice, setSwitchNotice] = useState<{
-    fromTab: TabKey;
-    count: number;
-    fields: string[];
-  } | null>(null);
-
   // Collapsible panels in Advanced Config
   const [secondLevelOpen, setSecondLevelOpen] = useState(true);
   const [detailConfigOpen, setDetailConfigOpen] = useState(true);
   const [activeDetailSubTab, setActiveDetailSubTab] =
     useState<DetailSubTab>('host');
 
-  // Re-sync if initialConfig reference changes
-  React.useEffect(() => {
-    setDraft(cloneConfig(initialConfig));
-    setBaseline(cloneConfig(initialConfig));
-    setSwitchedFromModifiedTabs({
-      basic: false,
-      advanced: false,
-      optimization: false,
-    });
-    setSwitchNotice(null);
-  }, [initialConfig]);
+  // Toast status inside modal when clicking Save (modal remains open)
+  const [saveFeedback, setSaveFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
-  // Compute detailed field-level changes per tab
-  const changesByTab = useMemo(() => {
-    const basicChanges: FieldChangeRecord[] = [];
-    const advancedChanges: FieldChangeRecord[] = [];
-    const optimizationChanges: FieldChangeRecord[] = [];
+  // Re-sync draft and baseline only when modal opens or probeName changes
+  useEffect(() => {
+    if (isOpen) {
+      setDraft(cloneConfig(initialConfig));
+      setBaseline(cloneConfig(initialConfig));
+      setSaveFeedback(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
 
-    // 1. Basic Config diff
+  // Auto-hide save feedback after 3 seconds
+  useEffect(() => {
+    if (!saveFeedback) return;
+    const timer = setTimeout(() => {
+      setSaveFeedback(null);
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [saveFeedback]);
+
+  // Compute field-level changes
+  const allChanges = useMemo(() => {
+    const changes: FieldChangeRecord[] = [];
+
     const basicFieldLabels: Record<keyof BasicConfig, string> = {
       probeName: '探针名称',
       probeIp: '探针IP',
@@ -125,25 +120,22 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
 
     (Object.keys(basicFieldLabels) as Array<keyof BasicConfig>).forEach(
       (key) => {
-        const oldVal = baseline.basic[key] || '未设置';
-        const newVal = draft.basic[key] || '未设置';
         if (baseline.basic[key] !== draft.basic[key]) {
-          basicChanges.push({
+          changes.push({
             tab: 'basic',
             fieldKey: `basic.${key}`,
             fieldLabel: basicFieldLabels[key],
-            oldValue: oldVal,
-            newValue: newVal,
+            oldValue: baseline.basic[key] || '未设置',
+            newValue: draft.basic[key] || '未设置',
           });
         }
       }
     );
 
-    // 2. Advanced Config diff
     if (
       baseline.advanced.tapTimestampParse !== draft.advanced.tapTimestampParse
     ) {
-      advancedChanges.push({
+      changes.push({
         tab: 'advanced',
         fieldKey: 'advanced.tapTimestampParse',
         fieldLabel: 'TAP时间戳解析',
@@ -160,7 +152,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
       const oldVal = baseline.advanced.secondLevelSwitches[swKey];
       const newVal = draft.advanced.secondLevelSwitches[swKey];
       if (oldVal !== newVal) {
-        advancedChanges.push({
+        changes.push({
           tab: 'advanced',
           fieldKey: `advanced.secondLevelSwitches.${swKey}`,
           fieldLabel: `基础秒级-${SECOND_LEVEL_SWITCH_LABELS[swKey]}`,
@@ -177,7 +169,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
         const dSub = draft.advanced.detailConfigs[subKey];
 
         if (bSub.precision !== dSub.precision) {
-          advancedChanges.push({
+          changes.push({
             tab: 'advanced',
             fieldKey: `advanced.detailConfigs.${subKey}.precision`,
             fieldLabel: `详单配置(${subLabel})-数据精度`,
@@ -186,7 +178,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
           });
         }
         if (bSub.minuteUpdateInterval !== dSub.minuteUpdateInterval) {
-          advancedChanges.push({
+          changes.push({
             tab: 'advanced',
             fieldKey: `advanced.detailConfigs.${subKey}.minuteUpdateInterval`,
             fieldLabel: `详单配置(${subLabel})-分钟数据更新间隔`,
@@ -195,7 +187,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
           });
         }
         if (bSub.secondUpdateInterval !== dSub.secondUpdateInterval) {
-          advancedChanges.push({
+          changes.push({
             tab: 'advanced',
             fieldKey: `advanced.detailConfigs.${subKey}.secondUpdateInterval`,
             fieldLabel: `详单配置(${subLabel})-秒级数据更新间隔`,
@@ -206,7 +198,6 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
       }
     );
 
-    // 3. Optimization Config diff
     const optLabels: Array<{
       key: Exclude<keyof OptimizationConfig, 'pcapEditable'>;
       label: string;
@@ -224,7 +215,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
       const oldRaw = baseline.optimization[key];
       const newRaw = draft.optimization[key];
       if (oldRaw !== newRaw) {
-        optimizationChanges.push({
+        changes.push({
           tab: 'optimization',
           fieldKey: `optimization.${key}`,
           fieldLabel: label,
@@ -234,80 +225,10 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
       }
     });
 
-    return {
-      basic: basicChanges,
-      advanced: advancedChanges,
-      optimization: optimizationChanges,
-    };
+    return changes;
   }, [baseline, draft]);
 
-  const allChanges = useMemo(
-    () => [
-      ...changesByTab.basic,
-      ...changesByTab.advanced,
-      ...changesByTab.optimization,
-    ],
-    [changesByTab]
-  );
-
   if (!isOpen) return null;
-
-  const isFieldModified = (fieldKey: string) =>
-    allChanges.some((c) => c.fieldKey === fieldKey);
-
-  // Handle tab switch: detect if current tab has modified content and flag it
-  const handleTabSwitch = (nextTab: TabKey) => {
-    if (nextTab === activeTab) return;
-
-    const currentTabChanges = changesByTab[activeTab];
-    if (currentTabChanges.length > 0) {
-      setSwitchedFromModifiedTabs((prev) => ({
-        ...prev,
-        [activeTab]: true,
-      }));
-      setSwitchNotice({
-        fromTab: activeTab,
-        count: currentTabChanges.length,
-        fields: currentTabChanges.map((c) => c.fieldLabel),
-      });
-    } else {
-      setSwitchedFromModifiedTabs((prev) => ({
-        ...prev,
-        [activeTab]: false,
-      }));
-      // Check if any OTHER non-target tab still has modifications
-      const otherModifiedTab = (
-        ['basic', 'advanced', 'optimization'] as TabKey[]
-      ).find((t) => t !== nextTab && changesByTab[t].length > 0);
-      if (otherModifiedTab) {
-        setSwitchNotice({
-          fromTab: otherModifiedTab,
-          count: changesByTab[otherModifiedTab].length,
-          fields: changesByTab[otherModifiedTab].map((c) => c.fieldLabel),
-        });
-      } else {
-        setSwitchNotice(null);
-      }
-    }
-
-    setActiveTab(nextTab);
-  };
-
-  // Reset a single tab's changes back to baseline
-  const handleResetTab = (tab: TabKey, e?: React.MouseEvent) => {
-    if (e) e.stopPropagation();
-    setDraft((prev) => ({
-      ...prev,
-      [tab]: JSON.parse(JSON.stringify(baseline[tab])),
-    }));
-    setSwitchedFromModifiedTabs((prev) => ({
-      ...prev,
-      [tab]: false,
-    }));
-    if (switchNotice?.fromTab === tab) {
-      setSwitchNotice(null);
-    }
-  };
 
   // All switch toggle in Advanced Config
   const allSecondLevelKeys = Object.keys(
@@ -333,18 +254,93 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
     }));
   };
 
-  const handleSave = () => {
-    onSave(draft, allChanges);
+  // Validate config before saving to simulate API save success or failure
+  const validateConfig = (): string | null => {
+    if (!draft.basic.probeName.trim()) {
+      return '保存失败：探针名称不能为空';
+    }
+    const ipRegex =
+      /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+    if (!ipRegex.test(draft.basic.probeIp.trim())) {
+      return '保存失败：探针IP格式不正确';
+    }
+    if (
+      draft.basic.packetDedupBuffer.trim() !== '' &&
+      isNaN(Number(draft.basic.packetDedupBuffer))
+    ) {
+      return '保存失败：数据包去重buffer必须为数字';
+    }
+    for (const subKey of ['host', 'ip_session', 'net_session'] as DetailSubTab[]) {
+      const sub = draft.advanced.detailConfigs[subKey];
+      if (
+        !sub.minuteUpdateInterval.trim() ||
+        isNaN(Number(sub.minuteUpdateInterval)) ||
+        Number(sub.minuteUpdateInterval) <= 0
+      ) {
+        return `保存失败：${DETAIL_SUB_TAB_LABELS[subKey]}分钟数据更新间隔无效`;
+      }
+      if (
+        !sub.secondUpdateInterval.trim() ||
+        isNaN(Number(sub.secondUpdateInterval)) ||
+        Number(sub.secondUpdateInterval) <= 0
+      ) {
+        return `保存失败：${DETAIL_SUB_TAB_LABELS[subKey]}秒级数据更新间隔无效`;
+      }
+    }
+    if (
+      !draft.optimization.pcapCacheFileSize.trim() ||
+      isNaN(Number(draft.optimization.pcapCacheFileSize)) ||
+      Number(draft.optimization.pcapCacheFileSize) <= 0
+    ) {
+      return '保存失败：PCAP缓存文件大小无效';
+    }
+    if (
+      !draft.optimization.clickhouseMaxMemory.trim() ||
+      isNaN(Number(draft.optimization.clickhouseMaxMemory)) ||
+      Number(draft.optimization.clickhouseMaxMemory) <= 0
+    ) {
+      return '保存失败：ClickHouse最大内存必须为正数';
+    }
+    if (
+      draft.optimization.maxConcurrentSessions.trim() !== '' &&
+      (isNaN(Number(draft.optimization.maxConcurrentSessions)) ||
+        Number(draft.optimization.maxConcurrentSessions) <= 0)
+    ) {
+      return '保存失败：最大并发会话数必须为正整数';
+    }
+    return null;
   };
 
-  // Helper to render form field label with optional orange dot indicator when modified
+  const handleSave = () => {
+    setIsSaving(true);
+    const errorMsg = validateConfig();
+
+    setTimeout(() => {
+      setIsSaving(false);
+      if (errorMsg) {
+        setSaveFeedback({
+          type: 'error',
+          message: errorMsg,
+        });
+        return;
+      }
+
+      // Update baseline so current state is persisted without closing modal
+      setBaseline(cloneConfig(draft));
+      onSave(draft, allChanges);
+      setSaveFeedback({
+        type: 'success',
+        message: '保存成功',
+      });
+    }, 200);
+  };
+
+  // Clean field label without orange modification dot
   const renderFieldLabel = (
     label: string,
-    fieldKey: string,
     hasHelp?: boolean,
     helpText?: string
   ) => {
-    const modified = isFieldModified(fieldKey);
     return (
       <div className="w-[155px] shrink-0 flex items-center text-[13px] text-[#333333] select-none pr-3">
         <span className="truncate">{label}</span>
@@ -356,12 +352,6 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
             <HelpCircle className="w-3.5 h-3.5 fill-[#909399] text-white" />
           </span>
         )}
-        {modified && (
-          <span
-            className="ml-1.5 w-1.5 h-1.5 rounded-full bg-[#fa8c16] shrink-0"
-            title="该配置项已修改"
-          />
-        )}
       </div>
     );
   };
@@ -369,9 +359,45 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[1px]">
       <div
-        className="bg-white rounded-[4px] shadow-2xl w-[880px] max-w-[95vw] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+        className="relative bg-white rounded-[4px] shadow-2xl w-[880px] max-w-[95vw] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150"
         style={{ height: '720px', maxHeight: '92vh' }}
       >
+        {/* Top Floating Save Result Notification Popup */}
+        {saveFeedback && (
+          <div className="absolute top-4 left-1/2 -translate-x-1/2 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
+            <div
+              className={`flex items-center space-x-2.5 px-4 py-2.5 rounded-[4px] text-[14px] ${
+                saveFeedback.type === 'success'
+                  ? 'bg-[#e1f8d7]'
+                  : 'bg-[#fff1e6]'
+              }`}
+            >
+              {saveFeedback.type === 'success' ? (
+                <span className="w-5 h-5 rounded-full bg-[#00a82d] text-white inline-flex items-center justify-center shrink-0">
+                  <svg
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    className="w-3 h-3"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M3.5 8.2L6.5 11.2L12.5 5.2" />
+                  </svg>
+                </span>
+              ) : (
+                <span className="w-5 h-5 rounded-full bg-[#f57200] text-white inline-flex items-center justify-center shrink-0 font-bold text-[13px] leading-none">
+                  !
+                </span>
+              )}
+              <span className="text-[#1f2329] font-normal">
+                {saveFeedback.message}
+              </span>
+            </div>
+          </div>
+        )}
+
         {/* Modal Header */}
         <div className="flex items-center justify-between px-6 pt-5 pb-3">
           <div className="flex items-center">
@@ -379,43 +405,31 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
           </div>
           <button
             onClick={onClose}
-            className="text-[#909399] hover:text-[#303133] transition-colors p-1 rounded hover:bg-gray-100"
+            className="text-[#909399] hover:text-[#303133] transition-colors p-1 rounded hover:bg-gray-100 cursor-pointer"
             aria-label="关闭"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Modal Tabs Bar */}
+        {/* Modal Tabs Bar (Clean, no orange dots) */}
         <div className="px-6">
           <div className="flex items-center border-b border-[#e4e7ed] space-x-8 relative">
             {(['basic', 'advanced', 'optimization'] as TabKey[]).map((tab) => {
               const isActive = activeTab === tab;
-              const tabChanges = changesByTab[tab];
-              const hasChanges = tabChanges.length > 0;
-              const showOrangeDot =
-                hasChanges && (!isActive || switchedFromModifiedTabs[tab]);
 
               return (
                 <button
                   key={tab}
                   type="button"
-                  onClick={() => handleTabSwitch(tab)}
-                  className={`group relative py-3 text-[14px] font-medium transition-colors flex items-center space-x-1.5 cursor-pointer ${
+                  onClick={() => setActiveTab(tab)}
+                  className={`group relative py-3 text-[14px] font-medium transition-colors flex items-center cursor-pointer ${
                     isActive
                       ? 'text-[#1890ff]'
                       : 'text-[#303133] hover:text-[#1890ff]'
                   }`}
                 >
                   <span>{TAB_LABELS[tab]}</span>
-
-                  {/* Orange Dot Modification Indicator on Tab */}
-                  {showOrangeDot && (
-                    <span
-                      className="w-2 h-2 rounded-full bg-[#fa8c16] shrink-0"
-                      title={`${TAB_LABELS[tab]}有配置项已修改`}
-                    />
-                  )}
 
                   {/* Active bottom blue bar */}
                   {isActive && (
@@ -434,7 +448,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
             <div className="space-y-3.5 max-w-[760px]">
               {/* 探针名称 */}
               <div className="flex items-center">
-                {renderFieldLabel('探针名称', 'basic.probeName')}
+                {renderFieldLabel('探针名称')}
                 <div className="flex-1">
                   <input
                     type="text"
@@ -445,18 +459,14 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
                         basic: { ...prev.basic, probeName: e.target.value },
                       }))
                     }
-                    className={`w-full h-[32px] px-3 text-[13px] text-[#606266] rounded-[3px] border outline-none transition-colors ${
-                      isFieldModified('basic.probeName')
-                        ? 'border-[#faad14] bg-[#fffbe6]/30 focus:border-[#1890ff]'
-                        : 'border-[#dcdfe6] focus:border-[#1890ff]'
-                    }`}
+                    className="w-full h-[32px] px-3 text-[13px] text-[#606266] rounded-[3px] border border-[#dcdfe6] focus:border-[#1890ff] outline-none transition-colors"
                   />
                 </div>
               </div>
 
               {/* 探针IP */}
               <div className="flex items-center">
-                {renderFieldLabel('探针IP', 'basic.probeIp')}
+                {renderFieldLabel('探针IP')}
                 <div className="flex-1">
                   <input
                     type="text"
@@ -467,11 +477,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
                         basic: { ...prev.basic, probeIp: e.target.value },
                       }))
                     }
-                    className={`w-full h-[32px] px-3 text-[13px] text-[#606266] rounded-[3px] border outline-none transition-colors ${
-                      isFieldModified('basic.probeIp')
-                        ? 'border-[#faad14] bg-[#fffbe6]/30 focus:border-[#1890ff]'
-                        : 'border-[#dcdfe6] focus:border-[#1890ff]'
-                    }`}
+                    className="w-full h-[32px] px-3 text-[13px] text-[#606266] rounded-[3px] border border-[#dcdfe6] focus:border-[#1890ff] outline-none transition-colors"
                   />
                 </div>
               </div>
@@ -480,7 +486,6 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
               <div className="flex items-center">
                 {renderFieldLabel(
                   '接口实时精度',
-                  'basic.interfaceRealtimePrecision',
                   true,
                   '配置接口流量与性能指标的实时采集时间粒度'
                 )}
@@ -496,11 +501,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
                         },
                       }))
                     }
-                    className={`w-full h-[32px] px-3 pr-8 text-[13px] text-[#606266] rounded-[3px] border appearance-none outline-none bg-white transition-colors ${
-                      isFieldModified('basic.interfaceRealtimePrecision')
-                        ? 'border-[#faad14] bg-[#fffbe6]/30 focus:border-[#1890ff]'
-                        : 'border-[#dcdfe6] focus:border-[#1890ff]'
-                    }`}
+                    className="w-full h-[32px] px-3 pr-8 text-[13px] text-[#606266] rounded-[3px] border border-[#dcdfe6] focus:border-[#1890ff] appearance-none outline-none bg-white transition-colors"
                   >
                     <option value="秒">秒</option>
                     <option value="分钟">分钟</option>
@@ -514,7 +515,6 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
               <div className="flex items-center">
                 {renderFieldLabel(
                   '链路层实时精度',
-                  'basic.linkLayerRealtimePrecision',
                   true,
                   '配置MAC及VLAN链路层指标的实时统计粒度'
                 )}
@@ -530,11 +530,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
                         },
                       }))
                     }
-                    className={`w-full h-[32px] px-3 pr-8 text-[13px] text-[#606266] rounded-[3px] border appearance-none outline-none bg-white transition-colors ${
-                      isFieldModified('basic.linkLayerRealtimePrecision')
-                        ? 'border-[#faad14] bg-[#fffbe6]/30 focus:border-[#1890ff]'
-                        : 'border-[#dcdfe6] focus:border-[#1890ff]'
-                    }`}
+                    className="w-full h-[32px] px-3 pr-8 text-[13px] text-[#606266] rounded-[3px] border border-[#dcdfe6] focus:border-[#1890ff] appearance-none outline-none bg-white transition-colors"
                   >
                     <option value="秒">秒</option>
                     <option value="分钟">分钟</option>
@@ -548,7 +544,6 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
               <div className="flex items-center">
                 {renderFieldLabel(
                   '网络层实时精度',
-                  'basic.networkLayerRealtimePrecision',
                   true,
                   '配置IP网络层会话与主机指标的实时聚合粒度'
                 )}
@@ -564,11 +559,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
                         },
                       }))
                     }
-                    className={`w-full h-[32px] px-3 pr-8 text-[13px] text-[#606266] rounded-[3px] border appearance-none outline-none bg-white transition-colors ${
-                      isFieldModified('basic.networkLayerRealtimePrecision')
-                        ? 'border-[#faad14] bg-[#fffbe6]/30 focus:border-[#1890ff]'
-                        : 'border-[#dcdfe6] focus:border-[#1890ff]'
-                    }`}
+                    className="w-full h-[32px] px-3 pr-8 text-[13px] text-[#606266] rounded-[3px] border border-[#dcdfe6] focus:border-[#1890ff] appearance-none outline-none bg-white transition-colors"
                   >
                     <option value="分钟">分钟</option>
                     <option value="秒">秒</option>
@@ -582,7 +573,6 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
               <div className="flex items-center">
                 {renderFieldLabel(
                   '应用KPI精度',
-                  'basic.appKpiPrecision',
                   true,
                   '配置应用层交易与服务KPI指标的计算周期'
                 )}
@@ -598,11 +588,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
                         },
                       }))
                     }
-                    className={`w-full h-[32px] px-3 pr-8 text-[13px] text-[#606266] rounded-[3px] border appearance-none outline-none bg-white transition-colors ${
-                      isFieldModified('basic.appKpiPrecision')
-                        ? 'border-[#faad14] bg-[#fffbe6]/30 focus:border-[#1890ff]'
-                        : 'border-[#dcdfe6] focus:border-[#1890ff]'
-                    }`}
+                    className="w-full h-[32px] px-3 pr-8 text-[13px] text-[#606266] rounded-[3px] border border-[#dcdfe6] focus:border-[#1890ff] appearance-none outline-none bg-white transition-colors"
                   >
                     <option value="分钟">分钟</option>
                     <option value="秒">秒</option>
@@ -616,7 +602,6 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
               <div className="flex items-center">
                 {renderFieldLabel(
                   '数据去重',
-                  'basic.dataDeduplication',
                   true,
                   '开启后将对镜像流量中的重复报文进行过滤去重'
                 )}
@@ -632,14 +617,10 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
                         },
                       }))
                     }
-                    className={`w-full h-[32px] px-3 pr-8 text-[13px] rounded-[3px] border appearance-none outline-none bg-white transition-colors ${
+                    className={`w-full h-[32px] px-3 pr-8 text-[13px] rounded-[3px] border border-[#dcdfe6] focus:border-[#1890ff] appearance-none outline-none bg-white transition-colors ${
                       draft.basic.dataDeduplication
                         ? 'text-[#606266]'
                         : 'text-[#c0c4cc]'
-                    } ${
-                      isFieldModified('basic.dataDeduplication')
-                        ? 'border-[#faad14] bg-[#fffbe6]/30 focus:border-[#1890ff]'
-                        : 'border-[#dcdfe6] focus:border-[#1890ff]'
                     }`}
                   >
                     <option value="">请选择</option>
@@ -654,7 +635,6 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
               <div className="flex items-center">
                 {renderFieldLabel(
                   'IP分片重组',
-                  'basic.ipFragmentReassembly',
                   true,
                   '开启后将对分片IP数据包进行重组还原'
                 )}
@@ -670,14 +650,10 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
                         },
                       }))
                     }
-                    className={`w-full h-[32px] px-3 pr-8 text-[13px] rounded-[3px] border appearance-none outline-none bg-white transition-colors ${
+                    className={`w-full h-[32px] px-3 pr-8 text-[13px] rounded-[3px] border border-[#dcdfe6] focus:border-[#1890ff] appearance-none outline-none bg-white transition-colors ${
                       draft.basic.ipFragmentReassembly
                         ? 'text-[#606266]'
                         : 'text-[#c0c4cc]'
-                    } ${
-                      isFieldModified('basic.ipFragmentReassembly')
-                        ? 'border-[#faad14] bg-[#fffbe6]/30 focus:border-[#1890ff]'
-                        : 'border-[#dcdfe6] focus:border-[#1890ff]'
                     }`}
                   >
                     <option value="">请选择</option>
@@ -692,7 +668,6 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
               <div className="flex items-center">
                 {renderFieldLabel(
                   '数据包去重buffer',
-                  'basic.packetDedupBuffer',
                   true,
                   '去重滑动窗口缓存大小（范围 16 - 1024）'
                 )}
@@ -710,21 +685,14 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
                         },
                       }))
                     }
-                    className={`w-full h-[32px] px-3 text-[13px] text-[#606266] placeholder:text-[#c0c4cc] rounded-[3px] border outline-none transition-colors ${
-                      isFieldModified('basic.packetDedupBuffer')
-                        ? 'border-[#faad14] bg-[#fffbe6]/30 focus:border-[#1890ff]'
-                        : 'border-[#dcdfe6] focus:border-[#1890ff]'
-                    }`}
+                    className="w-full h-[32px] px-3 text-[13px] text-[#606266] placeholder:text-[#c0c4cc] rounded-[3px] border border-[#dcdfe6] focus:border-[#1890ff] outline-none transition-colors"
                   />
                 </div>
               </div>
 
               {/* VLAN百毫秒精度 */}
               <div className="flex items-center">
-                {renderFieldLabel(
-                  'VLAN百毫秒精度',
-                  'basic.vlan100msPrecision'
-                )}
+                {renderFieldLabel('VLAN百毫秒精度')}
                 <div className="flex-1 relative">
                   <select
                     value={draft.basic.vlan100msPrecision}
@@ -737,11 +705,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
                         },
                       }))
                     }
-                    className={`w-full h-[32px] px-3 pr-8 text-[13px] text-[#606266] rounded-[3px] border appearance-none outline-none bg-white transition-colors ${
-                      isFieldModified('basic.vlan100msPrecision')
-                        ? 'border-[#faad14] bg-[#fffbe6]/30 focus:border-[#1890ff]'
-                        : 'border-[#dcdfe6] focus:border-[#1890ff]'
-                    }`}
+                    className="w-full h-[32px] px-3 pr-8 text-[13px] text-[#606266] rounded-[3px] border border-[#dcdfe6] focus:border-[#1890ff] appearance-none outline-none bg-white transition-colors"
                   >
                     <option value="开启">开启</option>
                     <option value="关闭">关闭</option>
@@ -757,10 +721,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
             <div className="space-y-5 max-w-[780px]">
               {/* TAP时间戳解析 */}
               <div className="flex items-center">
-                {renderFieldLabel(
-                  'TAP时间戳解析',
-                  'advanced.tapTimestampParse'
-                )}
+                {renderFieldLabel('TAP时间戳解析')}
                 <div className="flex-1 relative">
                   <select
                     value={draft.advanced.tapTimestampParse}
@@ -773,11 +734,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
                         },
                       }))
                     }
-                    className={`w-full h-[32px] px-3 pr-8 text-[13px] text-[#606266] rounded-[3px] border appearance-none outline-none bg-white transition-colors ${
-                      isFieldModified('advanced.tapTimestampParse')
-                        ? 'border-[#faad14] bg-[#fffbe6]/30 focus:border-[#1890ff]'
-                        : 'border-[#dcdfe6] focus:border-[#1890ff]'
-                    }`}
+                    className="w-full h-[32px] px-3 pr-8 text-[13px] text-[#606266] rounded-[3px] border border-[#dcdfe6] focus:border-[#1890ff] appearance-none outline-none bg-white transition-colors"
                   >
                     <option value="关闭">关闭</option>
                     <option value="开启 (cPacket)">开启 (cPacket)</option>
@@ -860,8 +817,6 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
                           {[leftKey, rightKey].map((swKey) => {
                             const checked =
                               draft.advanced.secondLevelSwitches[swKey];
-                            const fieldKey = `advanced.secondLevelSwitches.${swKey}`;
-                            const modified = isFieldModified(fieldKey);
 
                             return (
                               <div
@@ -898,12 +853,6 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
                                 </button>
                                 <span className="text-[13px] text-[#303133] flex items-center">
                                   {SECOND_LEVEL_SWITCH_LABELS[swKey]}
-                                  {modified && (
-                                    <span
-                                      className="ml-2 w-1.5 h-1.5 rounded-full bg-[#fa8c16]"
-                                      title="该配置项已修改"
-                                    />
-                                  )}
                                 </span>
                               </div>
                             );
@@ -944,23 +893,13 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
                         ['host', 'ip_session', 'net_session'] as DetailSubTab[]
                       ).map((subKey, idx) => {
                         const isSubActive = activeDetailSubTab === subKey;
-                        const subModified =
-                          isFieldModified(
-                            `advanced.detailConfigs.${subKey}.precision`
-                          ) ||
-                          isFieldModified(
-                            `advanced.detailConfigs.${subKey}.minuteUpdateInterval`
-                          ) ||
-                          isFieldModified(
-                            `advanced.detailConfigs.${subKey}.secondUpdateInterval`
-                          );
 
                         return (
                           <button
                             key={subKey}
                             type="button"
                             onClick={() => setActiveDetailSubTab(subKey)}
-                            className={`px-4 py-1.5 text-[13px] transition-colors flex items-center space-x-1.5 cursor-pointer ${
+                            className={`px-4 py-1.5 text-[13px] transition-colors flex items-center cursor-pointer ${
                               idx > 0 ? 'border-l border-[#dcdfe6]' : ''
                             } ${
                               isSubActive
@@ -969,12 +908,6 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
                             }`}
                           >
                             <span>{DETAIL_SUB_TAB_LABELS[subKey]}</span>
-                            {subModified && (
-                              <span
-                                className="w-1.5 h-1.5 rounded-full bg-[#fa8c16]"
-                                title="该子项有修改"
-                              />
-                            )}
                           </button>
                         );
                       })}
@@ -986,7 +919,6 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
                       <div className="flex items-center">
                         {renderFieldLabel(
                           '数据精度',
-                          `advanced.detailConfigs.${activeDetailSubTab}.precision`,
                           true,
                           '详单数据存储与统计的时间颗粒度'
                         )}
@@ -1013,13 +945,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
                                 },
                               }))
                             }
-                            className={`w-full h-[32px] px-3 pr-8 text-[13px] text-[#606266] rounded-[3px] border appearance-none outline-none bg-white transition-colors ${
-                              isFieldModified(
-                                `advanced.detailConfigs.${activeDetailSubTab}.precision`
-                              )
-                                ? 'border-[#faad14] bg-[#fffbe6]/30 focus:border-[#1890ff]'
-                                : 'border-[#dcdfe6] focus:border-[#1890ff]'
-                            }`}
+                            className="w-full h-[32px] px-3 pr-8 text-[13px] text-[#606266] rounded-[3px] border border-[#dcdfe6] focus:border-[#1890ff] appearance-none outline-none bg-white transition-colors"
                           >
                             <option value="秒">秒</option>
                             <option value="分钟">分钟</option>
@@ -1031,10 +957,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
 
                       {/* 分钟数据更新间隔 */}
                       <div className="flex items-center">
-                        {renderFieldLabel(
-                          '分钟数据更新间隔',
-                          `advanced.detailConfigs.${activeDetailSubTab}.minuteUpdateInterval`
-                        )}
+                        {renderFieldLabel('分钟数据更新间隔')}
                         <div className="flex-1 relative">
                           <input
                             type="text"
@@ -1059,13 +982,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
                                 },
                               }))
                             }
-                            className={`w-full h-[32px] px-3 pr-8 text-[13px] text-[#606266] rounded-[3px] border outline-none transition-colors ${
-                              isFieldModified(
-                                `advanced.detailConfigs.${activeDetailSubTab}.minuteUpdateInterval`
-                              )
-                                ? 'border-[#faad14] bg-[#fffbe6]/30 focus:border-[#1890ff]'
-                                : 'border-[#dcdfe6] focus:border-[#1890ff]'
-                            }`}
+                            className="w-full h-[32px] px-3 pr-8 text-[13px] text-[#606266] rounded-[3px] border border-[#dcdfe6] focus:border-[#1890ff] outline-none transition-colors"
                           />
                           <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-[#606266]">
                             秒
@@ -1075,10 +992,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
 
                       {/* 秒级数据更新间隔 */}
                       <div className="flex items-center">
-                        {renderFieldLabel(
-                          '秒级数据更新间隔',
-                          `advanced.detailConfigs.${activeDetailSubTab}.secondUpdateInterval`
-                        )}
+                        {renderFieldLabel('秒级数据更新间隔')}
                         <div className="flex-1 relative">
                           <input
                             type="text"
@@ -1103,13 +1017,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
                                 },
                               }))
                             }
-                            className={`w-full h-[32px] px-3 pr-8 text-[13px] text-[#606266] rounded-[3px] border outline-none transition-colors ${
-                              isFieldModified(
-                                `advanced.detailConfigs.${activeDetailSubTab}.secondUpdateInterval`
-                              )
-                                ? 'border-[#faad14] bg-[#fffbe6]/30 focus:border-[#1890ff]'
-                                : 'border-[#dcdfe6] focus:border-[#1890ff]'
-                            }`}
+                            className="w-full h-[32px] px-3 pr-8 text-[13px] text-[#606266] rounded-[3px] border border-[#dcdfe6] focus:border-[#1890ff] outline-none transition-colors"
                           />
                           <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-[#606266]">
                             秒
@@ -1128,10 +1036,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
             <div className="space-y-4 max-w-[600px] pt-1">
               {/* PCAP缓存文件大小 */}
               <div className="flex items-center">
-                {renderFieldLabel(
-                  'PCAP缓存文件大小',
-                  'optimization.pcapCacheFileSize'
-                )}
+                {renderFieldLabel('PCAP缓存文件大小')}
                 <div className="flex items-center space-x-2">
                   <div className="relative w-[225px]">
                     <input
@@ -1150,8 +1055,6 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
                       className={`w-full h-[32px] px-3 pr-10 text-[13px] rounded-[3px] border outline-none transition-colors ${
                         !draft.optimization.pcapEditable
                           ? 'bg-[#f5f7fa] text-[#c0c4cc] border-[#e4e7ed] cursor-not-allowed'
-                          : isFieldModified('optimization.pcapCacheFileSize')
-                          ? 'bg-[#fffbe6]/30 text-[#606266] border-[#faad14] focus:border-[#1890ff]'
                           : 'bg-white text-[#606266] border-[#dcdfe6] focus:border-[#1890ff]'
                       }`}
                     />
@@ -1194,10 +1097,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
 
               {/* ClickHouse最大内存 */}
               <div className="flex items-center">
-                {renderFieldLabel(
-                  'ClickHouse最大内存',
-                  'optimization.clickhouseMaxMemory'
-                )}
+                {renderFieldLabel('ClickHouse最大内存')}
                 <div className="flex items-center space-x-2">
                   <div className="relative w-[225px]">
                     <input
@@ -1212,11 +1112,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
                           },
                         }))
                       }
-                      className={`w-full h-[32px] px-3 pr-10 text-[13px] text-[#606266] rounded-[3px] border outline-none transition-colors ${
-                        isFieldModified('optimization.clickhouseMaxMemory')
-                          ? 'border-[#faad14] bg-[#fffbe6]/30 focus:border-[#1890ff]'
-                          : 'border-[#dcdfe6] focus:border-[#1890ff]'
-                      }`}
+                      className="w-full h-[32px] px-3 pr-10 text-[13px] text-[#606266] rounded-[3px] border border-[#dcdfe6] focus:border-[#1890ff] outline-none transition-colors"
                     />
                     <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-[#909399]">
                       GB
@@ -1249,7 +1145,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
 
               {/* 规则平衡 */}
               <div className="flex items-center h-[32px]">
-                {renderFieldLabel('规则平衡', 'optimization.ruleBalance')}
+                {renderFieldLabel('规则平衡')}
                 <div className="flex items-center space-x-6">
                   {(['开启', '关闭'] as const).map((opt) => {
                     const checked = draft.optimization.ruleBalance === opt;
@@ -1299,10 +1195,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
 
               {/* 端口复用检测 */}
               <div className="flex items-center h-[32px]">
-                {renderFieldLabel(
-                  '端口复用检测',
-                  'optimization.portReuseDetection'
-                )}
+                {renderFieldLabel('端口复用检测')}
                 <div className="flex items-center space-x-6">
                   {(['开启', '关闭'] as const).map((opt) => {
                     const checked =
@@ -1353,10 +1246,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
 
               {/* PCAP压缩算法 */}
               <div className="flex items-center">
-                {renderFieldLabel(
-                  'PCAP压缩算法',
-                  'optimization.pcapCompressionAlgo'
-                )}
+                {renderFieldLabel('PCAP压缩算法')}
                 <div className="flex items-center space-x-2">
                   <div className="relative w-[225px]">
                     <select
@@ -1370,11 +1260,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
                           },
                         }))
                       }
-                      className={`w-full h-[32px] px-3 pr-8 text-[13px] text-[#606266] rounded-[3px] border appearance-none outline-none bg-white transition-colors ${
-                        isFieldModified('optimization.pcapCompressionAlgo')
-                          ? 'border-[#faad14] bg-[#fffbe6]/30 focus:border-[#1890ff]'
-                          : 'border-[#dcdfe6] focus:border-[#1890ff]'
-                      }`}
+                      className="w-full h-[32px] px-3 pr-8 text-[13px] text-[#606266] rounded-[3px] border border-[#dcdfe6] focus:border-[#1890ff] appearance-none outline-none bg-white transition-colors"
                     >
                       <option value="快速压缩">快速压缩</option>
                       <option value="标准压缩 (ZSTD)">标准压缩 (ZSTD)</option>
@@ -1394,10 +1280,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
 
               {/* 最大并发会话数 */}
               <div className="flex items-center">
-                {renderFieldLabel(
-                  '最大并发会话数',
-                  'optimization.maxConcurrentSessions'
-                )}
+                {renderFieldLabel('最大并发会话数')}
                 <div className="w-[225px]">
                   <input
                     type="text"
@@ -1412,11 +1295,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
                         },
                       }))
                     }
-                    className={`w-full h-[32px] px-3 text-[13px] text-[#606266] placeholder:text-[#c0c4cc] rounded-[3px] border outline-none transition-colors ${
-                      isFieldModified('optimization.maxConcurrentSessions')
-                        ? 'border-[#faad14] bg-[#fffbe6]/30 focus:border-[#1890ff]'
-                        : 'border-[#dcdfe6] focus:border-[#1890ff]'
-                    }`}
+                    className="w-full h-[32px] px-3 text-[13px] text-[#606266] placeholder:text-[#c0c4cc] rounded-[3px] border border-[#dcdfe6] focus:border-[#1890ff] outline-none transition-colors"
                   />
                 </div>
               </div>
@@ -1424,7 +1303,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
           )}
         </div>
 
-        {/* Modal Footer: 取消 & 保存 (modified from 确定 to 保存 per user instructions) */}
+        {/* Modal Footer: 取消 & 保存 */}
         <div className="px-6 py-4 flex items-center justify-center space-x-3 border-t border-transparent">
           <button
             type="button"
@@ -1435,8 +1314,9 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
           </button>
           <button
             type="button"
+            disabled={isSaving}
             onClick={handleSave}
-            className="min-w-[68px] h-[32px] px-4 rounded-[3px] bg-[#1890ff] hover:bg-[#40a9ff] active:bg-[#096dd9] text-white text-[13px] font-medium transition-colors cursor-pointer inline-flex items-center justify-center shadow-xs"
+            className="min-w-[68px] h-[32px] px-4 rounded-[3px] bg-[#1890ff] hover:bg-[#40a9ff] active:bg-[#096dd9] disabled:opacity-60 text-white text-[13px] font-medium transition-colors cursor-pointer inline-flex items-center justify-center shadow-xs"
           >
             保存
           </button>
