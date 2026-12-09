@@ -82,16 +82,12 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
   } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
-  // Pending target tab when switching tabs with unsaved changes
-  const [pendingSwitchTab, setPendingSwitchTab] = useState<TabKey | null>(null);
-
   // Re-sync draft and baseline only when modal opens or probeName changes
   useEffect(() => {
     if (isOpen) {
       setDraft(cloneConfig(initialConfig));
       setBaseline(cloneConfig(initialConfig));
       setSaveFeedback(null);
-      setPendingSwitchTab(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
@@ -315,14 +311,13 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
     return null;
   };
 
-  const handleSave = (targetTabAfterSave?: TabKey) => {
+  const handleSave = () => {
     setIsSaving(true);
     const errorMsg = validateConfig();
 
     setTimeout(() => {
       setIsSaving(false);
       if (errorMsg) {
-        setPendingSwitchTab(null);
         setSaveFeedback({
           type: 'error',
           message: errorMsg,
@@ -330,29 +325,14 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
         return;
       }
 
-      // Update baseline so current state is persisted without closing modal
+      // Update baseline so current state across all tabs is persisted without closing modal
       setBaseline(cloneConfig(draft));
       onSave(draft, allChanges);
       setSaveFeedback({
         type: 'success',
         message: '保存成功',
       });
-      if (targetTabAfterSave) {
-        setActiveTab(targetTabAfterSave);
-        setPendingSwitchTab(null);
-      }
     }, 200);
-  };
-
-  // Intercept tab click: if current tab has unsaved changes, show save prompt dialog
-  const handleTabClick = (nextTab: TabKey) => {
-    if (nextTab === activeTab) return;
-    const currentTabHasChanges = allChanges.some((c) => c.tab === activeTab);
-    if (currentTabHasChanges || allChanges.length > 0) {
-      setPendingSwitchTab(nextTab);
-    } else {
-      setActiveTab(nextTab);
-    }
   };
 
   // Clean field label without orange modification dot
@@ -432,52 +412,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
           </button>
         </div>
 
-        {/* Unsaved Changes Prompt Modal when switching tabs */}
-        {pendingSwitchTab && (
-          <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/35 backdrop-blur-[0.5px] animate-in fade-in duration-150">
-            <div className="bg-white rounded-[4px] shadow-xl border border-[#ebeef5] w-[400px] max-w-[90%] overflow-hidden animate-in zoom-in-95 duration-150">
-              <div className="flex items-center justify-between px-5 pt-4 pb-2">
-                <span className="text-[15px] font-medium text-[#303133]">
-                  提示
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setPendingSwitchTab(null)}
-                  className="text-[#909399] hover:text-[#303133] p-1 rounded hover:bg-gray-100 transition-colors cursor-pointer"
-                  aria-label="关闭提示"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <div className="px-5 py-4 flex items-center space-x-3">
-                <span className="w-5 h-5 rounded-full bg-[#f57200] text-white inline-flex items-center justify-center shrink-0 font-bold text-[13px] leading-none">
-                  !
-                </span>
-                <div className="text-[13px] text-[#606266] leading-relaxed">
-                  当前页面有修改的内容尚未保存，是否保存当前修改？
-                </div>
-              </div>
-              <div className="px-5 pb-4 pt-2 flex items-center justify-end space-x-2.5">
-                <button
-                  type="button"
-                  onClick={() => setPendingSwitchTab(null)}
-                  className="min-w-[60px] h-[30px] px-3.5 rounded-[3px] bg-[#f0f2f5] hover:bg-[#e4e7ed] text-[#606266] text-[12px] transition-colors cursor-pointer"
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSave(pendingSwitchTab)}
-                  className="min-w-[60px] h-[30px] px-3.5 rounded-[3px] bg-[#1890ff] hover:bg-[#40a9ff] active:bg-[#096dd9] text-white text-[12px] font-medium transition-colors cursor-pointer shadow-xs"
-                >
-                  保存
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Modal Tabs Bar (Clean, no orange dots) */}
+        {/* Modal Tabs Bar (Clean, direct switch across tabs) */}
         <div className="px-6">
           <div className="flex items-center border-b border-[#e4e7ed] space-x-8 relative">
             {(['basic', 'advanced', 'optimization'] as TabKey[]).map((tab) => {
@@ -487,7 +422,7 @@ export const ProbeConfigModal: React.FC<ProbeConfigModalProps> = ({
                 <button
                   key={tab}
                   type="button"
-                  onClick={() => handleTabClick(tab)}
+                  onClick={() => setActiveTab(tab)}
                   className={`group relative py-3 text-[14px] font-medium transition-colors flex items-center cursor-pointer ${
                     isActive
                       ? 'text-[#1890ff]'
